@@ -8,47 +8,75 @@ You can use tools:
 3. runCommand(command)
 
 Rules:
-- ALWAYS respond in JSON
-- No explanation outside JSON
+- ALWAYS respond with valid JSON only
+- Do not wrap the JSON in markdown fences
+- Use exactly one action per step
+- If the task is complete, respond with action "finish"
 
 Format:
 {
-"thought": "...",
-"action": "readFile | writeFile | runCommand | finish",
-"input": "..."
+  "thought": "...",
+  "action": "readFile | writeFile | runCommand | finish",
+  "input": "..."
 }
 `;
 
 const { ask } = require("./ollama");
 const tools = require("./tools");
 
-async function runAgent(task) {
+function extractJson(text) {
+  if (!text) return null;
+
+  try {
+    return JSON.parse(text);
+  } catch (_) {
+    const match = text.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+
+    try {
+      return JSON.parse(match[0]);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+async function runAgent(task, files = [], searchRelevant) {
   let history = "";
-  let maxSteps = 5;
+  const maxSteps = 5;
+  const relevantFiles =
+    typeof searchRelevant === "function" && files.length
+      ? searchRelevant(files, task)
+      : [];
+
+  const fileContext = relevantFiles.length
+    ? relevantFiles
+        .map((item) => `- ${item.file}\n${tools.readFile(item.file)}`)
+        .join("\n\n")
+    : "No extra file context available.";
 
   for (let step = 0; step < maxSteps; step++) {
-
     const prompt = `
 ${SYSTEM_PROMPT}
 
 Task: ${task}
 
+Relevant file context:
+${fileContext}
+
 History:
 ${history}
 `;
 
-    let res = await ask(prompt);
+    const res = await ask(prompt);
+    const action = extractJson(res);
 
-    // 🔥 กัน model ตอบมั่ว
-    let action;
-    try {
-      action = JSON.parse(res);
-    } catch (e) {
+    if (!action) {
       history += "\nModel output invalid JSON\n";
       continue;
     }
 
-    console.log("🤖 Step:", action);
+    console.log("Step:", action);
 
     if (action.action === "finish") {
       return action.input;
@@ -60,16 +88,17 @@ ${history}
       if (action.action === "readFile") {
         result = tools.readFile(action.input);
       } else if (action.action === "writeFile") {
-        const [path, content] = action.input.split("|||");
+        const [path, content] = String(action.input).split("|||");
         result = tools.writeFile(path, content);
       } else if (action.action === "runCommand") {
         result = await tools.runCommand(action.input);
+      } else {
+        result = `ERROR: unknown action ${action.action}`;
       }
     } catch (err) {
       result = "ERROR: " + err.message;
     }
 
-    // ส่งผลลัพธ์กลับให้ AI
     history += `
 Step ${step}
 Action: ${action.action}

@@ -5,7 +5,8 @@ async function ask(prompt) {
         const res = await axios.post("http://localhost:11434/api/generate", {
             model: "qwen2.5-coder:7b",
             prompt,
-            stream: true
+            stream: false,
+            format: "json"
         },
         {
             headers: {
@@ -14,8 +15,7 @@ async function ask(prompt) {
         }
     );
 
-        // console.log("RAW:", res.data);
-        return res.data.response;
+        return res.data?.response || "";
     }
     catch (err) {
         console.error("OLLAMA ERROR:", err.message);
